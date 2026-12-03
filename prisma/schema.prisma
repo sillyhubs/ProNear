@@ -1,0 +1,427 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ProviderType {
+  INDIVIDUAL
+  COMPANY
+}
+
+enum VerifyStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum PricingModel {
+  FIXED
+  HOURLY
+}
+
+enum BookingStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+}
+
+enum PickupStatus {
+  REQUESTED
+  SCHEDULED
+  PICKED_UP
+  DELIVERED
+  CANCELLED
+}
+
+enum QuoteStatus {
+  REQUESTED
+  QUOTED
+  ACCEPTED
+  DECLINED
+}
+
+enum ComplaintStatus {
+  OPEN
+  IN_REVIEW
+  RESOLVED
+}
+
+enum NotificationType {
+  BOOKING_CREATED
+  BOOKING_ACCEPTED
+  BOOKING_REJECTED
+  BOOKING_CANCELLED
+  BOOKING_REMINDER
+  BOOKING_STARTED
+  BOOKING_COMPLETED
+  QUOTE_REQUESTED
+  QUOTE_RECEIVED
+  PICKUP_SCHEDULED
+  NEW_MESSAGE
+  PAYMENT_DUE
+  PAYMENT_SUCCESS
+  PAYMENT_FAILED
+  PROVIDER_VERIFIED
+  PROVIDER_REJECTED
+  COMPLAINT_UPDATED
+}
+
+model User {
+  id            String    @id
+  name          String
+  email         String
+  emailVerified Boolean   @default(false)
+  image         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  sessions      Session[]
+  accounts      Account[]
+
+  role       String?   @default("client")
+  banned     Boolean?  @default(false)
+  banReason  String?
+  banExpires DateTime?
+
+  clientProfile   ClientProfile?
+  providerProfile ProviderProfile?
+  bookings        Booking[]        @relation("ClientBookings")
+  customRequests  CustomRequest[]  @relation("ClientRequests")
+  messages        Message[]
+  notifications   Notification[]
+  complaints      Complaint[]
+
+  @@unique([email])
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  impersonatedBy String?
+
+  @@unique([token])
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+model ClientProfile {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  phone     String?
+  address   String?
+  lat       Float?
+  lng       Float?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("client_profile")
+}
+
+model ProviderProfile {
+  id              String       @id @default(cuid())
+  userId          String       @unique
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type            ProviderType @default(INDIVIDUAL)
+  businessName    String?
+  bio             String?
+  phone           String
+  address         String
+  lat             Float
+  lng             Float
+  serviceRadiusKm Int          @default(10)
+  verifyStatus    VerifyStatus @default(PENDING)
+  documentUrl     String?
+  rejectionReason String?
+  verifiedAt      DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  services       ProviderService[]
+  availability   Availability[]
+  bookings       Booking[]
+  customRequests CustomRequest[]
+
+  @@index([verifyStatus])
+  @@index([lat, lng])
+  @@map("provider_profile")
+}
+
+model ServiceCategory {
+  id          String            @id @default(cuid())
+  name        String            @unique
+  slug        String            @unique
+  description String?
+  icon        String?
+  isActive    Boolean           @default(true)
+  createdAt   DateTime          @default(now())
+  services    ProviderService[]
+
+  @@map("service_category")
+}
+
+model ProviderService {
+  id             String          @id @default(cuid())
+  providerId     String
+  provider       ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  categoryId     String
+  category       ServiceCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  title          String
+  description    String?
+  pricingModel   PricingModel
+  rate           Decimal         @db.Decimal(10, 2)
+  minHours       Int             @default(1)
+  isActive       Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  bookings       Booking[]
+  customRequests CustomRequest[]
+
+  @@index([providerId])
+  @@index([categoryId, isActive])
+  @@map("provider_service")
+}
+
+model Availability {
+  id         String          @id @default(cuid())
+  providerId String
+  provider   ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  dayOfWeek  Int
+  startTime  String
+  endTime    String
+
+  @@unique([providerId, dayOfWeek, startTime])
+  @@map("availability")
+}
+
+model Booking {
+  id         String          @id @default(cuid())
+  clientId   String
+  client     User            @relation("ClientBookings", fields: [clientId], references: [id], onDelete: Restrict)
+  providerId String
+  provider   ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  serviceId  String
+  service    ProviderService @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+
+  startAt DateTime
+  endAt   DateTime
+  address String
+  lat     Float
+  lng     Float
+  notes   String?
+
+  status       BookingStatus @default(PENDING)
+  pricingModel PricingModel
+  rate         Decimal       @db.Decimal(10, 2)
+  serviceFee   Decimal       @db.Decimal(10, 2)
+  pickupFee    Decimal       @default(0) @db.Decimal(10, 2)
+  totalAmount  Decimal       @db.Decimal(10, 2)
+
+  rejectionReason String?
+  cancelledBy     String?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  customRequest CustomRequest?
+  pickup        PickupRequest?
+  messages      Message[]
+  payments      Payment[]
+  review        Review?
+  complaints    Complaint[]
+
+  @@index([providerId, startAt])
+  @@index([clientId, createdAt])
+  @@index([status])
+  @@map("booking")
+}
+
+model CustomRequest {
+  id             String           @id @default(cuid())
+  clientId       String
+  client         User             @relation("ClientRequests", fields: [clientId], references: [id], onDelete: Cascade)
+  providerId     String
+  provider       ProviderProfile  @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  serviceId      String?
+  service        ProviderService? @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  description    String
+  materials      String?
+  preferredAt    DateTime?
+  quotedPrice    Decimal?         @db.Decimal(10, 2)
+  estimatedHours Float?
+  quoteNote      String?
+  status         QuoteStatus      @default(REQUESTED)
+  bookingId      String?          @unique
+  booking        Booking?         @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  @@index([providerId, status])
+  @@index([clientId])
+  @@map("custom_request")
+}
+
+model PickupRequest {
+  id             String       @id @default(cuid())
+  bookingId      String       @unique
+  booking        Booking      @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  pickupAddress  String
+  pickupLat      Float?
+  pickupLng      Float?
+  dropoffAddress String
+  dropoffLat     Float?
+  dropoffLng     Float?
+  scheduledAt    DateTime?
+  fee            Decimal      @default(0) @db.Decimal(10, 2)
+  status         PickupStatus @default(REQUESTED)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@map("pickup_request")
+}
+
+model Message {
+  id          String       @id @default(cuid())
+  bookingId   String
+  booking     Booking      @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  senderId    String
+  sender      User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  body        String?
+  readAt      DateTime?
+  createdAt   DateTime     @default(now())
+  attachments Attachment[]
+
+  @@index([bookingId, createdAt])
+  @@map("message")
+}
+
+model Attachment {
+  id        String   @id @default(cuid())
+  messageId String
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  url       String
+  fileKey   String?
+  fileName  String
+  mimeType  String
+  size      Int
+  createdAt DateTime @default(now())
+
+  @@map("attachment")
+}
+
+model Payment {
+  id              String        @id @default(cuid())
+  bookingId       String
+  booking         Booking       @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  amount          Decimal       @db.Decimal(10, 2)
+  transactionUuid String        @unique
+  esewaRefId      String?
+  status          PaymentStatus @default(PENDING)
+  rawResponse     Json?
+  paidAt          DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([bookingId])
+  @@index([status, createdAt])
+  @@map("payment")
+}
+
+model Review {
+  id        String   @id @default(cuid())
+  bookingId String   @unique
+  booking   Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  rating    Int
+  comment   String?
+  createdAt DateTime @default(now())
+
+  @@map("review")
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      NotificationType
+  title     String
+  body      String
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
+  @@map("notification")
+}
+
+model Complaint {
+  id         String          @id @default(cuid())
+  userId     String
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bookingId  String?
+  booking    Booking?        @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  subject    String
+  body       String
+  status     ComplaintStatus @default(OPEN)
+  adminNote  String?
+  resolvedAt DateTime?
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  @@index([status])
+  @@map("complaint")
+}
